@@ -1,562 +1,361 @@
 (() => {
   'use strict';
 
-  const DEFAULT_BASE_URL = 'https://aw-anonymous-writer.github.io/ad/';
-  const PRIORITY_WEIGHT = 3; // priorityIds に含まれる広告の出現倍率
-  const DEFAULT_SIZE = '300x250';
-  const STYLE_ID = 'aw-ad-injected-styles';
-
-  // スクリプト自身の配置場所からベースURLを自動判定
+  // スクリプト自身の配置ディレクトリからベースURLを自動解決
+  const currentScript = document.currentScript;
   const BASE_URL = (() => {
-    const currentScript = document.currentScript;
     if (currentScript && currentScript.src) {
-      return currentScript.src.replace(/\/[^/]*$/, '/');
+      return currentScript.src.replace(/\/[^/?#]+(\?.*)?(#.*)?$/, '/');
     }
-    return DEFAULT_BASE_URL;
+    return 'https://aw-anonymous-writer.github.io/ad/';
   })();
 
-  // 広告用CSSを<head>に1度だけ注入
-  function injectStyles() {
-    if (document.getElementById(STYLE_ID)) return;
+  const SUPPORTED_EXTS = ['png', 'jpg', 'jpeg', 'webp'];
+  const PRIORITY_WEIGHT = 3;
 
+  // =========================================================
+  // 共通スタイル注入（1回のみ）
+  // =========================================================
+  function injectStyles() {
+    if (document.getElementById('aw-ad-styles')) return;
     const style = document.createElement('style');
-    style.id = STYLE_ID;
+    style.id = 'aw-ad-styles';
     style.textContent = `
       .aw-ad {
         display: flex;
         justify-content: center;
         align-items: center;
         width: 100%;
-        max-width: 100%;
-        box-sizing: border-box;
-        margin: 0 auto;
-      }
-
-      .aw-ad *,
-      .aw-ad *::before,
-      .aw-ad *::after {
         box-sizing: border-box;
       }
-
-      .aw-ad-slot {
-        position: relative;
-        display: inline-block;
-        max-width: 100%;
-        line-height: 0;
-        border-radius: 10px;
-        overflow: hidden;
-        box-shadow: 0 4px 16px rgba(2, 6, 23, 0.28);
-        transition: transform 0.2s ease, box-shadow 0.2s ease;
-      }
-
-      .aw-ad-slot:hover {
-        transform: translateY(-2px);
-        box-shadow: 0 8px 24px rgba(2, 6, 23, 0.38);
-      }
-
       .aw-ad-link {
+        position: relative;
         display: block;
+        max-width: 100%;
         text-decoration: none;
         color: inherit;
-        max-width: 100%;
+        border-radius: 8px;
+        overflow: hidden;
+        transition: transform 0.18s ease, box-shadow 0.18s ease, border-color 0.18s ease;
+        box-sizing: border-box;
       }
-
-      .aw-ad-link:focus-visible {
-        outline: 2px solid #38bdf8;
-        outline-offset: 2px;
-        border-radius: 10px;
+      .aw-ad-link:hover {
+        transform: translateY(-1px);
+        box-shadow: 0 8px 24px rgba(2, 6, 23, 0.45);
       }
-
       .aw-ad-img {
         display: block;
+        width: 100%;
         max-width: 100%;
         height: auto;
-        border: 0;
+        object-fit: cover;
       }
-
-      /* PRバッジ */
-      .aw-ad-pr-badge {
+      .aw-ad-pr {
         position: absolute;
         top: 6px;
         right: 6px;
-        z-index: 3;
-        pointer-events: none;
         padding: 2px 6px;
-        font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", "Hiragino Sans", sans-serif;
+        font-family: "Inter", "Noto Sans JP", sans-serif;
         font-size: 10px;
         font-weight: 700;
         line-height: 1.2;
-        letter-spacing: 0.08em;
-        color: rgba(248, 250, 252, 0.92);
-        background: rgba(15, 23, 42, 0.78);
+        letter-spacing: 0.06em;
+        color: rgba(241, 245, 249, 0.92);
+        background: rgba(15, 23, 42, 0.72);
         border: 1px solid rgba(148, 163, 184, 0.35);
         border-radius: 4px;
-        backdrop-filter: blur(4px);
-      }
-
-      /* 画像未用意時のCSSデザイン仮バナー */
-      .aw-ad-fallback {
-        position: relative;
-        display: flex;
-        width: 100%;
-        max-width: 100%;
-        font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", "Hiragino Kaku Gothic ProN", "Hiragino Sans", Meiryo, sans-serif;
-        line-height: 1.45;
-        color: #f8fafc;
-        background:
-          radial-gradient(circle at 12% 18%, rgba(56, 189, 248, 0.22), transparent 45%),
-          radial-gradient(circle at 90% 85%, rgba(129, 140, 248, 0.22), transparent 50%),
-          linear-gradient(135deg, #0f172a 0%, #1e293b 52%, #172554 100%);
-        border: 1px solid rgba(148, 163, 184, 0.26);
-        border-radius: 10px;
-        overflow: hidden;
-      }
-
-      .aw-ad-fallback::before {
-        content: "";
-        position: absolute;
-        inset: 0;
-        background: linear-gradient(120deg, transparent 30%, rgba(255, 255, 255, 0.05) 50%, transparent 70%);
         pointer-events: none;
+        z-index: 2;
       }
-
-      .aw-ad-fallback-accent {
-        flex-shrink: 0;
-        background: linear-gradient(180deg, #38bdf8 0%, #818cf8 100%);
-      }
-
-      .aw-ad-fallback-body {
-        position: relative;
-        z-index: 1;
+      /* 画像がない場合のCSS仮バナー */
+      .aw-ad-fallback {
         display: flex;
-        flex: 1;
-        min-width: 0;
+        flex-direction: column;
+        justify-content: center;
+        gap: 6px;
+        width: 100%;
+        height: 100%;
+        padding: 12px 16px;
+        box-sizing: border-box;
+        font-family: "Noto Sans JP", "Inter", sans-serif;
+        color: #f1f5f9;
+        background: linear-gradient(135deg, #0f172a 0%, #1e293b 65%, #172554 100%);
+        border: 1px solid rgba(56, 189, 248, 0.35);
+        border-radius: 8px;
       }
-
+      .aw-ad-fallback--wide {
+        flex-direction: row;
+        align-items: center;
+        justify-content: space-between;
+        gap: 14px;
+        padding: 10px 44px 10px 18px;
+      }
       .aw-ad-fallback-text {
         min-width: 0;
-        flex: 1;
+        display: flex;
+        flex-direction: column;
+        gap: 4px;
       }
-
-      .aw-ad-fallback-kicker {
-        display: inline-block;
-        font-size: 10px;
-        font-weight: 700;
-        letter-spacing: 0.12em;
-        text-transform: uppercase;
-        color: #7dd3fc;
-        margin-bottom: 3px;
-      }
-
       .aw-ad-fallback-title {
-        margin: 0;
+        font-size: 14px;
         font-weight: 700;
-        color: #ffffff;
-        letter-spacing: 0.02em;
+        color: #f8fafc;
+        line-height: 1.35;
+        overflow: hidden;
+        text-overflow: ellipsis;
+        white-space: nowrap;
       }
-
+      .aw-ad-fallback--box .aw-ad-fallback-title {
+        font-size: 16px;
+        white-space: normal;
+        display: -webkit-box;
+        -webkit-line-clamp: 3;
+        -webkit-box-orient: vertical;
+      }
       .aw-ad-fallback-copy {
-        margin: 0;
+        font-size: 12px;
         color: #cbd5e1;
+        line-height: 1.5;
+        overflow: hidden;
+        text-overflow: ellipsis;
+        display: -webkit-box;
+        -webkit-line-clamp: 2;
+        -webkit-box-orient: vertical;
       }
-
+      .aw-ad-fallback--box .aw-ad-fallback-copy {
+        -webkit-line-clamp: 4;
+      }
       .aw-ad-fallback-cta {
         display: inline-flex;
         align-items: center;
         justify-content: center;
-        gap: 4px;
+        align-self: flex-start;
         flex-shrink: 0;
-        padding: 7px 14px;
+        padding: 6px 12px;
         font-size: 12px;
         font-weight: 700;
-        color: #0f172a;
-        background: linear-gradient(135deg, #38bdf8 0%, #7dd3fc 100%);
-        border-radius: 9999px;
+        color: #0b1120;
+        background: #38bdf8;
+        border-radius: 999px;
         white-space: nowrap;
-        box-shadow: 0 2px 10px rgba(56, 189, 248, 0.35);
-        transition: filter 0.2s ease;
       }
-
-      .aw-ad-slot:hover .aw-ad-fallback-cta {
-        filter: brightness(1.08);
+      .aw-ad-fallback--wide .aw-ad-fallback-cta {
+        align-self: center;
       }
-
-      /* 仮バナー：728x90（PC横長バナー / スマホ自動適応） */
-      .aw-ad-fallback--728x90 {
-        width: 728px;
-        min-height: 90px;
-        flex-direction: row;
-        align-items: stretch;
-      }
-
-      .aw-ad-fallback--728x90 .aw-ad-fallback-accent {
-        width: 5px;
-      }
-
-      .aw-ad-fallback--728x90 .aw-ad-fallback-body {
-        flex-direction: row;
-        align-items: center;
-        justify-content: space-between;
-        gap: 16px;
-        padding: 12px 22px 12px 18px;
-      }
-
-      .aw-ad-fallback--728x90 .aw-ad-fallback-title {
-        font-size: 16px;
-        white-space: nowrap;
-        overflow: hidden;
-        text-overflow: ellipsis;
-      }
-
-      .aw-ad-fallback--728x90 .aw-ad-fallback-copy {
-        margin-top: 2px;
-        font-size: 12px;
-        white-space: nowrap;
-        overflow: hidden;
-        text-overflow: ellipsis;
-      }
-
-      /* 仮バナー：320x100（スマホ横長バナー） */
-      .aw-ad-fallback--320x100 {
-        width: 320px;
-        min-height: 100px;
-        flex-direction: row;
-        align-items: stretch;
-      }
-
-      .aw-ad-fallback--320x100 .aw-ad-fallback-accent {
-        width: 4px;
-      }
-
-      .aw-ad-fallback--320x100 .aw-ad-fallback-body {
-        flex-direction: column;
-        justify-content: center;
-        gap: 6px;
-        padding: 10px 36px 10px 14px;
-      }
-
-      .aw-ad-fallback--320x100 .aw-ad-fallback-title {
-        font-size: 13px;
-        display: -webkit-box;
-        -webkit-line-clamp: 1;
-        -webkit-box-orient: vertical;
-        overflow: hidden;
-      }
-
-      .aw-ad-fallback--320x100 .aw-ad-fallback-copy {
-        margin-top: 2px;
-        font-size: 11px;
-        display: -webkit-box;
-        -webkit-line-clamp: 2;
-        -webkit-box-orient: vertical;
-        overflow: hidden;
-      }
-
-      .aw-ad-fallback--320x100 .aw-ad-fallback-cta {
-        display: none;
-      }
-
-      /* 仮バナー：300x250（汎用レクタングル） */
-      .aw-ad-fallback--300x250 {
-        width: 300px;
-        min-height: 250px;
-        flex-direction: column;
-      }
-
-      .aw-ad-fallback--300x250 .aw-ad-fallback-accent {
-        width: 100%;
-        height: 4px;
-        background: linear-gradient(90deg, #38bdf8 0%, #818cf8 100%);
-      }
-
-      .aw-ad-fallback--300x250 .aw-ad-fallback-body {
-        flex-direction: column;
-        justify-content: space-between;
-        gap: 14px;
-        padding: 20px 18px 18px;
-      }
-
-      .aw-ad-fallback--300x250 .aw-ad-fallback-title {
-        font-size: 17px;
-        line-height: 1.4;
-        margin-bottom: 8px;
-      }
-
-      .aw-ad-fallback--300x250 .aw-ad-fallback-copy {
-        font-size: 13px;
-        line-height: 1.6;
-        display: -webkit-box;
-        -webkit-line-clamp: 3;
-        -webkit-box-orient: vertical;
-        overflow: hidden;
-      }
-
-      .aw-ad-fallback--300x250 .aw-ad-fallback-cta {
-        align-self: flex-start;
-        padding: 8px 16px;
-      }
-
-      /* スマホ幅で728x90仮バナーが表示された場合の自動調整 */
-      @media (max-width: 600px) {
-        .aw-ad-fallback--728x90 {
-          width: 100%;
+      @media (max-width: 520px) {
+        .aw-ad-fallback--wide {
+          padding: 10px 14px;
         }
-
-        .aw-ad-fallback--728x90 .aw-ad-fallback-body {
-          flex-direction: column;
-          align-items: flex-start;
-          gap: 8px;
-          padding: 12px 38px 12px 14px;
-        }
-
-        .aw-ad-fallback--728x90 .aw-ad-fallback-title,
-        .aw-ad-fallback--728x90 .aw-ad-fallback-copy {
-          white-space: normal;
-          display: -webkit-box;
-          -webkit-box-orient: vertical;
-          overflow: hidden;
-        }
-
-        .aw-ad-fallback--728x90 .aw-ad-fallback-title {
-          font-size: 14px;
-          -webkit-line-clamp: 2;
-        }
-
-        .aw-ad-fallback--728x90 .aw-ad-fallback-copy {
-          font-size: 11px;
-          -webkit-line-clamp: 2;
-        }
-
-        .aw-ad-fallback--728x90 .aw-ad-fallback-cta {
-          padding: 5px 12px;
-          font-size: 11px;
+        .aw-ad-fallback--wide .aw-ad-fallback-cta {
+          display: none;
         }
       }
     `;
     document.head.appendChild(style);
   }
 
-  // URLの安全性を検証（http / https のみ許可）
-  function sanitizeUrl(rawUrl) {
-    if (typeof rawUrl !== 'string' || !rawUrl.trim()) return '#';
-    try {
-      const parsed = new URL(rawUrl.trim(), window.location.href);
-      if (parsed.protocol === 'http:' || parsed.protocol === 'https:') {
-        return parsed.href;
-      }
-    } catch (_) {
-      // 不正なURLは無視
-    }
-    return '#';
+  // =========================================================
+  // ユーティリティ
+  // =========================================================
+  async function fetchJson(url) {
+    const res = await fetch(url, { cache: 'no-cache' });
+    if (!res.ok) throw new Error(`HTTP ${res.status}: ${url}`);
+    return res.json();
   }
 
-  // data-size 属性を解析（不正時はデフォルトサイズへ）
-  function parseSize(rawSize) {
-    const cleaned = typeof rawSize === 'string' ? rawSize.trim() : '';
-    const match = cleaned.match(/^(\d+)x(\d+)$/);
-    if (!match) {
-      const [w, h] = DEFAULT_SIZE.split('x').map(Number);
-      return { key: DEFAULT_SIZE, width: w, height: h };
-    }
+  function parseSize(sizeStr) {
+    const match = String(sizeStr || '300x250').match(/^(\d+)x(\d+)$/i);
+    if (!match) return { width: 300, height: 250, label: '300x250' };
     return {
-      key: cleaned,
       width: Number(match[1]),
-      height: Number(match[2])
+      height: Number(match[2]),
+      label: `${match[1]}x${match[2]}`
     };
   }
 
-  // 抽選用の重み付き候補リストを生成
-  function buildCandidatePool(meta) {
-    const totalCount = Number(meta && meta.totalCount) || 0;
-    const disabledSet = new Set(
-      Array.isArray(meta && meta.disabledIds) ? meta.disabledIds.map(Number) : []
-    );
-    const prioritySet = new Set(
-      Array.isArray(meta && meta.priorityIds) ? meta.priorityIds.map(Number) : []
-    );
+  // 画像URL候補リストを生成（info.jsonの指定を最優先）
+  function buildImageCandidates(itemDir, sizeLabel, info) {
+    const candidates = [];
 
-    const pool = [];
-    for (let id = 1; id <= totalCount; id++) {
-      if (disabledSet.has(id)) continue;
-      pool.push({
-        id,
-        weight: prioritySet.has(id) ? PRIORITY_WEIGHT : 1
-      });
-    }
-    return pool;
-  }
-
-  // 重み付きランダム抽選（同ページ内で重複しないIDを優先）
-  function pickWeightedId(pool, usedIds) {
-    let candidates = pool.filter((item) => !usedIds.has(item.id));
-    if (candidates.length === 0) {
-      candidates = pool;
-    }
-    if (candidates.length === 0) return null;
-
-    const totalWeight = candidates.reduce((sum, item) => sum + item.weight, 0);
-    let rand = Math.random() * totalWeight;
-    for (const item of candidates) {
-      rand -= item.weight;
-      if (rand <= 0) {
-        return item.id;
+    // 1. info.json にサイズ別ファイル名指定がある場合（例: "images": { "728x90": "banner.jpg" }）
+    if (info && info.images && typeof info.images[sizeLabel] === 'string') {
+      const custom = info.images[sizeLabel].trim();
+      if (custom) {
+        candidates.push(/^https?:\/\//i.test(custom) ? custom : `${itemDir}${custom}`);
       }
     }
-    return candidates[candidates.length - 1].id;
+
+    // 2. info.json に拡張子指定がある場合（例: "ext": "jpg" または ".jpeg"）
+    let preferredExt = '';
+    if (info && typeof info.ext === 'string') {
+      preferredExt = info.ext.trim().replace(/^\./, '').toLowerCase();
+      if (preferredExt) {
+        candidates.push(`${itemDir}${sizeLabel}.${preferredExt}`);
+      }
+    }
+
+    // 3. 自動フォールバック探索（png → jpg → jpeg → webp）
+    SUPPORTED_EXTS.forEach((ext) => {
+      if (ext !== preferredExt) {
+        candidates.push(`${itemDir}${sizeLabel}.${ext}`);
+      }
+    });
+
+    return Array.from(new Set(candidates));
   }
 
-  // CSSデザイン仮バナーのDOMを生成
-  function createFallbackBanner(info, size) {
-    const supportedModifier = ['728x90', '300x250', '320x100'].includes(size.key)
-      ? size.key
-      : DEFAULT_SIZE;
+  // 候補URLを順に読み込み、最初に成功したURLを返す
+  function resolveFirstAvailableImage(urls) {
+    return new Promise((resolve) => {
+      let idx = 0;
 
-    const banner = document.createElement('div');
-    banner.className = `aw-ad-fallback aw-ad-fallback--${supportedModifier}`;
-    if (!['728x90', '300x250', '320x100'].includes(size.key)) {
-      banner.style.width = `${size.width}px`;
-      banner.style.minHeight = `${size.height}px`;
-    }
+      const tryNext = () => {
+        if (idx >= urls.length) {
+          resolve(null);
+          return;
+        }
+        const url = urls[idx++];
+        const img = new Image();
+        img.onload = () => resolve(url);
+        img.onerror = () => tryNext();
+        img.src = url;
+      };
 
-    const accent = document.createElement('div');
-    accent.className = 'aw-ad-fallback-accent';
-    accent.setAttribute('aria-hidden', 'true');
-
-    const body = document.createElement('div');
-    body.className = 'aw-ad-fallback-body';
-
-    const textWrap = document.createElement('div');
-    textWrap.className = 'aw-ad-fallback-text';
-
-    const kicker = document.createElement('span');
-    kicker.className = 'aw-ad-fallback-kicker';
-    kicker.textContent = 'PICK UP';
-
-    const title = document.createElement('p');
-    title.className = 'aw-ad-fallback-title';
-    title.textContent = info.title || 'おすすめ作品';
-
-    textWrap.appendChild(kicker);
-    textWrap.appendChild(title);
-
-    if (info.copy) {
-      const copy = document.createElement('p');
-      copy.className = 'aw-ad-fallback-copy';
-      copy.textContent = info.copy;
-      textWrap.appendChild(copy);
-    }
-
-    const cta = document.createElement('span');
-    cta.className = 'aw-ad-fallback-cta';
-    cta.textContent = '詳細を見る →';
-
-    body.appendChild(textWrap);
-    body.appendChild(cta);
-
-    banner.appendChild(accent);
-    banner.appendChild(body);
-
-    return banner;
+      tryNext();
+    });
   }
 
-  // 1つの広告枠を描画
-  function renderAd(container, adId, info, size, showPrBadge) {
-    const slot = document.createElement('div');
-    slot.className = 'aw-ad-slot';
+  // 重み付きランダム抽選（同一ページ内で可能な限り重複回避）
+  function pickAdId(candidates, prioritySet, usedSet) {
+    const unused = candidates.filter((id) => !usedSet.has(id));
+    const pool = unused.length > 0 ? unused : candidates;
+    if (pool.length === 0) return null;
 
-    if (showPrBadge) {
-      const badge = document.createElement('span');
-      badge.className = 'aw-ad-pr-badge';
-      badge.textContent = 'PR';
-      badge.setAttribute('aria-label', '広告');
-      slot.appendChild(badge);
+    const weighted = [];
+    pool.forEach((id) => {
+      const weight = prioritySet.has(id) ? PRIORITY_WEIGHT : 1;
+      for (let i = 0; i < weight; i++) {
+        weighted.push(id);
+      }
+    });
+
+    const picked = weighted[Math.floor(Math.random() * weighted.length)];
+    usedSet.add(picked);
+    return picked;
+  }
+
+  // =========================================================
+  // 広告レンダリング
+  // =========================================================
+  async function renderSlot(slot, adId, showPrBadge) {
+    const { width, height, label } = parseSize(slot.dataset.size);
+    const itemDir = `${BASE_URL}items/${adId}/`;
+
+    let info = { url: '#', title: '', copy: '' };
+    try {
+      info = await fetchJson(`${itemDir}info.json`);
+    } catch (err) {
+      console.warn(`[AWL Ad] info.json の読み込みに失敗しました (ID: ${adId})`, err);
     }
+
+    const candidates = buildImageCandidates(itemDir, label, info);
+    const imageUrl = await resolveFirstAvailableImage(candidates);
 
     const link = document.createElement('a');
     link.className = 'aw-ad-link';
-    link.href = sanitizeUrl(info.url);
+    link.href = info.url || '#';
     link.target = '_blank';
     link.rel = 'noopener noreferrer';
-    link.setAttribute('aria-label', info.title ? `${info.title}（新しいタブで開く）` : '広告リンク（新しいタブで開く）');
+    link.style.width = `${width}px`;
 
-    const img = document.createElement('img');
-    img.className = 'aw-ad-img';
-    img.alt = info.title || '広告バナー';
-    img.width = size.width;
-    img.height = size.height;
-    img.loading = 'lazy';
-    img.decoding = 'async';
+    if (imageUrl) {
+      const img = document.createElement('img');
+      img.className = 'aw-ad-img';
+      img.src = imageUrl;
+      img.alt = info.title || 'おすすめ作品';
+      img.width = width;
+      img.height = height;
+      img.loading = 'lazy';
+      link.appendChild(img);
+    } else {
+      // 画像が1つも見つからない場合はCSS仮バナーを描画
+      const isWide = width / height >= 2;
+      link.style.minHeight = `${height}px`;
 
-    // 画像が存在しない・読み込み失敗時はCSS仮バナーへ自動フォールバック
-    img.onerror = () => {
-      img.onerror = null;
-      const fallback = createFallbackBanner(info, size);
-      link.replaceChild(fallback, img);
-    };
+      const fallback = document.createElement('div');
+      fallback.className = `aw-ad-fallback ${isWide ? 'aw-ad-fallback--wide' : 'aw-ad-fallback--box'}`;
+      fallback.style.minHeight = `${height}px`;
 
-    img.src = `${BASE_URL}items/${adId}/${size.key}.png`;
+      const textWrap = document.createElement('div');
+      textWrap.className = 'aw-ad-fallback-text';
 
-    link.appendChild(img);
+      const titleEl = document.createElement('div');
+      titleEl.className = 'aw-ad-fallback-title';
+      titleEl.textContent = info.title || 'おすすめ作品をチェック';
+
+      const copyEl = document.createElement('div');
+      copyEl.className = 'aw-ad-fallback-copy';
+      copyEl.textContent = info.copy || '';
+
+      textWrap.appendChild(titleEl);
+      if (info.copy) textWrap.appendChild(copyEl);
+
+      const cta = document.createElement('span');
+      cta.className = 'aw-ad-fallback-cta';
+      cta.textContent = '詳しく見る →';
+
+      fallback.appendChild(textWrap);
+      fallback.appendChild(cta);
+      link.appendChild(fallback);
+    }
+
+    if (showPrBadge) {
+      const badge = document.createElement('span');
+      badge.className = 'aw-ad-pr';
+      badge.textContent = 'PR';
+      link.appendChild(badge);
+    }
+
+    slot.innerHTML = '';
     slot.appendChild(link);
-
-    container.textContent = '';
-    container.appendChild(slot);
-    container.dataset.awAdLoaded = 'true';
   }
 
-  // メイン初期化処理
+  // =========================================================
+  // 初期化
+  // =========================================================
   async function initAds() {
-    const containers = Array.from(document.querySelectorAll('.aw-ad')).filter(
-      (el) => el.dataset.awAdLoaded !== 'true'
-    );
-    if (containers.length === 0) return;
+    const slots = Array.from(document.querySelectorAll('.aw-ad'));
+    if (slots.length === 0) return;
 
     injectStyles();
 
     let meta;
     try {
-      const metaRes = await fetch(`${BASE_URL}meta.json`, { cache: 'no-cache' });
-      if (!metaRes.ok) throw new Error(`HTTP ${metaRes.status}`);
-      meta = await metaRes.json();
+      meta = await fetchJson(`${BASE_URL}meta.json`);
     } catch (err) {
-      console.warn('[AW-Ad] meta.json の読み込みに失敗しました:', err);
+      console.error('[AWL Ad] meta.json の読み込みに失敗しました:', err);
       return;
     }
 
-    const pool = buildCandidatePool(meta);
-    if (pool.length === 0) return;
+    const totalCount = Number(meta.totalCount) || 0;
+    if (totalCount <= 0) return;
 
-    const showPrBadge = Boolean(meta.showPrBadge);
-    const usedIds = new Set();
-    const infoCache = new Map();
+    const disabledSet = new Set((meta.disabledIds || []).map(Number));
+    const prioritySet = new Set((meta.priorityIds || []).map(Number));
+    const showPrBadge = meta.showPrBadge !== false;
 
-    const fetchInfo = (id) => {
-      if (!infoCache.has(id)) {
-        const promise = fetch(`${BASE_URL}items/${id}/info.json`, { cache: 'no-cache' })
-          .then((res) => {
-            if (!res.ok) throw new Error(`HTTP ${res.status}`);
-            return res.json();
-          })
-          .catch((err) => {
-            console.warn(`[AW-Ad] items/${id}/info.json の読み込みに失敗しました:`, err);
-            return null;
-          });
-        infoCache.set(id, promise);
-      }
-      return infoCache.get(id);
-    };
+    const validIds = [];
+    for (let i = 1; i <= totalCount; i++) {
+      if (!disabledSet.has(i)) validIds.push(i);
+    }
+    if (validIds.length === 0) return;
 
+    const usedSet = new Set();
     await Promise.all(
-      containers.map(async (container) => {
-        const adId = pickWeightedId(pool, usedIds);
-        if (adId === null) return;
-        usedIds.add(adId);
-
-        const info = await fetchInfo(adId);
-        if (!info) return;
-
-        const size = parseSize(container.dataset.size);
-        renderAd(container, adId, info, size, showPrBadge);
+      slots.map((slot) => {
+        const pickedId = pickAdId(validIds, prioritySet, usedSet);
+        if (!pickedId) return Promise.resolve();
+        return renderSlot(slot, pickedId, showPrBadge);
       })
     );
   }
