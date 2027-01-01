@@ -1,6 +1,6 @@
 (() => {
   'use strict';
-  // スクリプト自身の配置ディレクトリからベースURLを自動解決
+
   const currentScript = document.currentScript;
   const BASE_URL = (() => {
     if (currentScript && currentScript.src) {
@@ -11,10 +11,8 @@
 
   const SUPPORTED_EXTS = ['png', 'jpg', 'jpeg', 'webp'];
   const PRIORITY_WEIGHT = 3;
+  const MOBILE_MEDIA_QUERY = '(max-width: 767px)';
 
-  // =========================================================
-  // 共通スタイル注入（1回のみ）
-  // =========================================================
   function injectStyles() {
     if (document.getElementById('aw-ad-styles')) return;
     const style = document.createElement('style');
@@ -66,7 +64,6 @@
         pointer-events: none;
         z-index: 2;
       }
-      /* 画像がない場合のCSS仮バナー */
       .aw-ad-fallback {
         display: flex;
         flex-direction: column;
@@ -153,17 +150,29 @@
     document.head.appendChild(style);
   }
 
-  // =========================================================
-  // ユーティリティ
-  // =========================================================
   async function fetchJson(url) {
     const res = await fetch(url, { cache: 'no-cache' });
     if (!res.ok) throw new Error(`HTTP ${res.status}: ${url}`);
     return res.json();
   }
 
-  function parseSize(sizeStr) {
-    const match = String(sizeStr || '300x250').match(/^(\d+)x(\d+)$/i);
+  // 画面幅に応じて実際に使うサイズを解決（スマホ時は 728x90 → 320x100 に自動切替）
+  function resolveTargetSize(slot, isMobile) {
+    const baseSize = String(slot.dataset.size || '300x250').trim().toLowerCase();
+    const customMobile = (slot.dataset.mobileSize || '').trim().toLowerCase();
+
+    let selected = baseSize;
+    if (isMobile) {
+      if (customMobile) {
+        selected = customMobile;
+      } else if (baseSize === '728x90' || baseSize === 'banner' || baseSize === 'auto') {
+        selected = '320x100';
+      }
+    } else if (baseSize === 'banner' || baseSize === 'auto') {
+      selected = '728x90';
+    }
+
+    const match = selected.match(/^(\d+)x(\d+)$/i);
     if (!match) return { width: 300, height: 250, label: '300x250' };
     return {
       width: Number(match[1]),
@@ -172,11 +181,9 @@
     };
   }
 
-  // 画像URL候補リストを生成（info.jsonの指定を最優先）
   function buildImageCandidates(itemDir, sizeLabel, info) {
     const candidates = [];
 
-    // 1. info.json にサイズ別ファイル名指定がある場合（例: "images": { "728x90": "banner.jpg" }）
     if (info && info.images && typeof info.images[sizeLabel] === 'string') {
       const custom = info.images[sizeLabel].trim();
       if (custom) {
@@ -184,7 +191,6 @@
       }
     }
 
-    // 2. info.json に拡張子指定がある場合（例: "ext": "jpg" または ".jpeg"）
     let preferredExt = '';
     if (info && typeof info.ext === 'string') {
       preferredExt = info.ext.trim().replace(/^\./, '').toLowerCase();
@@ -193,7 +199,6 @@
       }
     }
 
-    // 3. 自動フォールバック探索（png → jpg → jpeg → webp）
     SUPPORTED_EXTS.forEach((ext) => {
       if (ext !== preferredExt) {
         candidates.push(`${itemDir}${sizeLabel}.${ext}`);
@@ -203,11 +208,9 @@
     return Array.from(new Set(candidates));
   }
 
-  // 候補URLを順に読み込み、最初に成功したURLを返す
   function resolveFirstAvailableImage(urls) {
     return new Promise((resolve) => {
       let idx = 0;
-
       const tryNext = () => {
         if (idx >= urls.length) {
           resolve(null);
@@ -219,12 +222,10 @@
         img.onerror = () => tryNext();
         img.src = url;
       };
-
       tryNext();
     });
   }
 
-  // 重み付きランダム抽選（同一ページ内で可能な限り重複回避）
   function pickAdId(candidates, prioritySet, usedSet) {
     const unused = candidates.filter((id) => !usedSet.has(id));
     const pool = unused.length > 0 ? unused : candidates;
@@ -243,20 +244,15 @@
     return picked;
   }
 
-  // =========================================================
-  // 広告レンダリング
-  // =========================================================
-  async function renderSlot(slot, adId, showPrBadge) {
-    const { width, height, label } = parseSize(slot.dataset.size);
-    const itemDir = `${BASE_URL}items/${adId}/`;
+  async function renderSlot(slot, adId, info, showPrBadge, isMobile) {
+    const { width, height, label } = resolveTargetSize(slot, isMobile);
 
-    let info = { url: '#', title: '', copy: '' };
-    try {
-      info = await fetchJson(`${itemDir}info.json`);
-    } catch (err) {
-      console.warn(`[AWL Ad] info.json の読み込みに失敗しました (ID: ${adId})`, err);
+    // すでに同じID・同じサイズで描画済みなら再描画しない
+    if (slot.dataset.renderedId === String(adId) && slot.dataset.renderedSize === label) {
+      return;
     }
 
+    const itemDir = `${BASE_URL}items/${adId}/`;
     const candidates = buildImageCandidates(itemDir, label, info);
     const imageUrl = await resolveFirstAvailableImage(candidates);
 
@@ -277,7 +273,6 @@
       img.loading = 'lazy';
       link.appendChild(img);
     } else {
-      // 画像が1つも見つからない場合はCSS仮バナーを描画
       const isWide = width / height >= 2;
       link.style.minHeight = `${height}px`;
 
@@ -317,11 +312,10 @@
 
     slot.innerHTML = '';
     slot.appendChild(link);
+    slot.dataset.renderedId = String(adId);
+    slot.dataset.renderedSize = label;
   }
 
-  // =========================================================
-  // 初期化
-  // =========================================================
   async function initAds() {
     const slots = Array.from(document.querySelectorAll('.aw-ad'));
     if (slots.length === 0) return;
@@ -350,13 +344,41 @@
     if (validIds.length === 0) return;
 
     const usedSet = new Set();
-    await Promise.all(
-      slots.map((slot) => {
-        const pickedId = pickAdId(validIds, prioritySet, usedSet);
-        if (!pickedId) return Promise.resolve();
-        return renderSlot(slot, pickedId, showPrBadge);
-      })
-    );
+    const infoCache = new Map();
+    const assignments = [];
+
+    for (const slot of slots) {
+      const pickedId = pickAdId(validIds, prioritySet, usedSet);
+      if (!pickedId) continue;
+
+      if (!infoCache.has(pickedId)) {
+        try {
+          infoCache.set(pickedId, await fetchJson(`${BASE_URL}items/${pickedId}/info.json`));
+        } catch (err) {
+          console.warn(`[AWL Ad] info.json の読み込みに失敗しました (ID: ${pickedId})`, err);
+          infoCache.set(pickedId, { url: '#', title: '', copy: '' });
+        }
+      }
+      assignments.push({ slot, adId: pickedId, info: infoCache.get(pickedId) });
+    }
+
+    const mq = window.matchMedia(MOBILE_MEDIA_QUERY);
+    const renderAll = (isMobile) =>
+      Promise.all(
+        assignments.map(({ slot, adId, info }) =>
+          renderSlot(slot, adId, info, showPrBadge, isMobile)
+        )
+      );
+
+    await renderAll(mq.matches);
+
+    // 画面幅がPC⇄スマホの境界をまたいだら同じ広告IDのままサイズだけ自動切替
+    const handleChange = (e) => renderAll(e.matches);
+    if (typeof mq.addEventListener === 'function') {
+      mq.addEventListener('change', handleChange);
+    } else if (typeof mq.addListener === 'function') {
+      mq.addListener(handleChange);
+    }
   }
 
   if (document.readyState === 'loading') {
