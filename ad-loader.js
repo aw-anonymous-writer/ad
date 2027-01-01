@@ -1,6 +1,5 @@
 (() => {
   'use strict';
-
   // スクリプト自身の配置ディレクトリからベースURLを自動解決
   const currentScript = document.currentScript;
   const BASE_URL = (() => {
